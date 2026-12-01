@@ -510,7 +510,7 @@ extension Treatments.StateModel {
             }
 
             await IndyOverrideAutomation.shared.startHypoTreatmentAdjustments()
-            await saveMeal()
+            await saveMeal(reminderArmed: false)
         }
     }
 }
