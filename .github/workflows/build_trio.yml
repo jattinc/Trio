@@ -23,6 +23,7 @@ jobs:
     outputs:
       NEW_COMMITS: ${{ steps.sync.outputs.has_new_commits }}
       IS_SECOND_IN_MONTH: ${{ steps.date-check.outputs.is_second_instance }}
+      UNBUILT: ${{ steps.build-check.outputs.unbuilt }}
 
     # Check GH_PAT, sync repository, check day in month
     steps:
@@ -127,6 +128,28 @@ jobs:
           echo ${{ steps.sync.outputs.has_new_commits }}
           echo "NEW_COMMITS=${{ steps.sync.outputs.has_new_commits }}" >> $GITHUB_OUTPUT
 
+      # Fork addition: catch up when the branch head never built successfully (e.g. the run
+      # that synced it got no macOS runner). The build job moves the last-build-<branch> tag
+      # to each commit it uploads to TestFlight; a head that differs from that tag is unbuilt.
+      - name: Check whether the branch head has been built
+        id: build-check
+        if: steps.workflow-permission.outputs.has_permission == 'true' && vars.SCHEDULED_SYNC != 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          HEAD_SHA=$(gh api "repos/${{ github.repository }}/commits/${TARGET_BRANCH}" --jq .sha)
+          if ! BUILT_SHA=$(gh api "repos/${{ github.repository }}/git/ref/tags/last-build-${TARGET_BRANCH}" --jq .object.sha 2>/dev/null); then
+            BUILT_SHA=""
+          fi
+          echo "Branch head: ${HEAD_SHA}"
+          echo "Last built:  ${BUILT_SHA:-none}"
+          if [ -n "$HEAD_SHA" ] && [ "$HEAD_SHA" != "$BUILT_SHA" ]; then
+            echo "The branch head has not been built yet."
+            echo "unbuilt=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "unbuilt=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Show scheduled build configuration message
         if: steps.workflow-permission.outputs.has_permission != 'true'
         run: |
@@ -161,7 +184,8 @@ jobs:
     if: |
       github.event_name == 'schedule' &&
         !(vars.SCHEDULED_BUILD != 'false' && needs.check_status.outputs.IS_SECOND_IN_MONTH == 'true') &&
-        !(vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true')
+        !(vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true') &&
+        !(vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.UNBUILT == 'true')
     steps:
       - name: Cancel the run
         env:
@@ -184,7 +208,8 @@ jobs:
       if: |
         github.event_name == 'workflow_dispatch' ||
           (vars.SCHEDULED_BUILD != 'false' && needs.check_status.outputs.IS_SECOND_IN_MONTH == 'true') ||
-          (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' )
+          (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' ) ||
+          (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.UNBUILT == 'true')
 
   # Builds Trio
   build:
@@ -194,10 +219,11 @@ jobs:
     permissions:
       contents: write
     if:
-      | # builds with manual start; if scheduled: once a month or when new commits are found
+      | # builds with manual start; if scheduled: once a month, when new commits are found, or when the branch head has not built yet
       github.event_name == 'workflow_dispatch' ||
         (vars.SCHEDULED_BUILD != 'false' && needs.check_status.outputs.IS_SECOND_IN_MONTH == 'true') ||
-        (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' )
+        (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' ) ||
+        (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.UNBUILT == 'true')
     steps:
       - name: Select Xcode version
         run: "sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer"
@@ -293,6 +319,10 @@ jobs:
           FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
           FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+
+      # Fork addition: mark this commit as built, so scheduled runs stop catching up on it
+      - name: Record built commit
+        run: git push --force origin "HEAD:refs/tags/last-build-${TARGET_BRANCH}"
 
       # Upload Build artifacts
       - name: Upload build log, IPA and Symbol artifacts
