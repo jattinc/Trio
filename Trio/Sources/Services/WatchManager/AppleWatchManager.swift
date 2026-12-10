@@ -414,6 +414,7 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
                 watchState.complicationColorMode = self.settingsManager.settings.watchComplicationColorMode
 
                 watchState.useCriticalAlertsWatch = self.settingsManager.settings.useCriticalAlertsWatch
+                watchState.watchBatteryToNightscout = self.settingsManager.settings.watchBatteryToNightscout
                 watchState.showForecast = self.settingsManager.settings.showForecastWatch
                 watchState.isForecastCone = self.settingsManager.settings.forecastDisplayType == .cone
 
@@ -645,6 +646,7 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
         dictionary[WatchMessageKeys.forecastData] = forecastData
 
         dictionary[WatchMessageKeys.useCriticalAlertsWatch] = state.useCriticalAlertsWatch
+        dictionary[WatchMessageKeys.watchBatteryToNightscout] = state.watchBatteryToNightscout
         dictionary[WatchMessageKeys.watchSensorConfiguration] = state.watchSensorConfiguration
         dictionary[WatchMessageKeys.watchReadsSensor] = state.watchReadsSensor
         dictionary[WatchMessageKeys.watchNightscout] = state.watchNightscout?.dictionary ?? [String: String]()
@@ -947,6 +949,12 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
         }
     }
 
+    func session(_: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        if let battery = applicationContext[WatchMessageKeys.watchBattery] as? [String: Any] {
+            WatchBatteryStore.store(battery)
+        }
+    }
+
     func session(_: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         if let logs = userInfo["watchLogs"] as? String {
             WatchLogIngest.legacyRecords(from: logs).forEach(TrioLogger.sink.accept)
@@ -990,14 +998,7 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
         let mode = settingsManager.settings.watchUsageMode
         guard mode[keyPath: permission] else {
             info(.watch, "Rejected watch \(action) request in watch usage mode \(mode.rawValue)")
-            sendAcknowledgment(
-                toWatch: false,
-                message: String(
-                    localized: "Not allowed by the Watch Usage Mode in Trio settings.",
-                    comment: "Failure message sent to watch when the watch usage mode does not allow the requested action"
-                ),
-                ackCode: .genericFailure
-            )
+            sendAcknowledgment(toWatch: false, message: WatchUsageMode.notAllowedMessage, ackCode: .genericFailure)
             return false
         }
         return true
