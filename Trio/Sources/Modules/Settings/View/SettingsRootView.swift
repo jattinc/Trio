@@ -341,6 +341,8 @@ extension Settings {
                         }
                     ).listRowBackground(Color.chart)
 
+                    IndyBuildTriggerSettingsSection()
+
                 } else {
                     Section(
                         header: Text("Search Results"),

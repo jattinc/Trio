@@ -2,7 +2,7 @@ name: 4. Build Trio
 run-name: Build Trio (${{ github.ref_name }})
 on:
   # Fork addition: no schedule, because GitHub keeps disabling build workflows in forks that have one.
-  # A daily iPhone Shortcut starts this with run_type "weekly" instead (see fastlane/testflight-indy.md).
+  # The app starts this once a day with run_type "weekly" instead (see fastlane/testflight-indy.md).
   workflow_dispatch:
     inputs:
       run_type:

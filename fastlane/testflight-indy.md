@@ -1,11 +1,24 @@
 # Daily build trigger for dev-Indy (fork only)
 
 GitHub keeps disabling build workflows in forks that have a `schedule:` trigger, so
-`4. Build Trio` has none. A daily iPhone Shortcut starts it instead, with `run_type: weekly`:
-the run syncs upstream and builds only if there are new commits, the branch head has not been
-built yet (tag `last-build-dev-Indy`), or it is the 2nd Sunday of the month. Otherwise it
-cancels itself (grey). A run started by hand from the Actions tab defaults to `manual` and
-always builds.
+`4. Build Trio` has none. The app starts it instead: Trio wakes for every CGM reading, and once a
+day inside a chosen window (default 1–5 pm) it sends a workflow_dispatch with `run_type: weekly`.
+The run syncs upstream and builds only if there are new commits, the branch head has not been
+built yet (tag `last-build-dev-Indy`), or it is the 2nd Sunday of the month. Otherwise it cancels
+itself (grey). A run started by hand from the Actions tab defaults to `manual` and always builds.
+
+Code: `Trio/Sources/Services/IndyBuildTrigger/IndyBuildTrigger.swift`, started from
+`IndyOverrideAutomation.start`, with one line in `SettingsRootView` for its settings screen.
+A failed request is retried every 15 minutes inside the window, and the first failure of the day
+shows a notification.
+
+## Setup in the app
+
+1. Create the token (below).
+2. Trio → Settings → dev-Indy → Daily Build Trigger: paste the token, Save Token, turn on
+   Trigger Daily Build, pick the window.
+3. Tap Check for Updates Now. The status should say GitHub accepted the request, and the Actions
+   tab should show a run (grey if there was nothing new).
 
 ## Token
 
@@ -16,10 +29,12 @@ Generate new token:
 - Permissions → Repository permissions → Actions: **Read and write**
 - Set an expiry and put a reminder in your calendar to renew it.
 
-This is separate from the `GH_PAT` secret; don't reuse that one.
+This is separate from the `GH_PAT` secret; don't reuse that one. It is stored in the iPhone's
+Keychain and only sent to api.github.com.
 
-## Shortcut
+## Fallback: iPhone Shortcut
 
+If the in-app trigger is off, a Shortcut can send the same request.
 Shortcuts app → Automation → New Automation → Time of Day, Daily, **Run Immediately**:
 
 1. **Get Contents of URL**

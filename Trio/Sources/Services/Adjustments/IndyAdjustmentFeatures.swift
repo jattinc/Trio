@@ -111,6 +111,7 @@ final class IndyOverrideAutomation: Injectable {
         isStarted = true
 
         injectServices(resolver)
+        IndyBuildTrigger.shared.start(resolver: resolver)
         glucoseStorage.updatePublisher
             .merge(with: carbsStorage.updatePublisher)
             .debounce(for: .seconds(3), scheduler: DispatchQueue.global(qos: .utility))
