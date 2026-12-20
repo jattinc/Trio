@@ -1,13 +1,17 @@
 name: 4. Build Trio
 run-name: Build Trio (${{ github.ref_name }})
 on:
-  # Fork addition: keep the daily schedule (upstream builds by hand only).
-  # A run is "scheduled" if it came from this cron or from a workflow_call with run_type "weekly".
+  # Fork addition: no schedule, because GitHub keeps disabling build workflows in forks that have one.
+  # A daily iPhone Shortcut starts this with run_type "weekly" instead (see fastlane/testflight-indy.md).
   workflow_dispatch:
-  schedule:
-    # Check for updates every day
-    #   Later logic builds if there are updates or if it is the 2nd Sunday of the month
-    - cron: "7 22 * * *" # Daily at UTC 22:07 - GitHub starts schedules hours late, so this lands off US peak when free macOS runners are available
+    inputs:
+      run_type:
+        description: "manual (always build) or weekly (build only if there are updates, the branch head is unbuilt, or a monthly build is due)"
+        type: choice
+        options:
+          - manual
+          - weekly
+        default: manual
   workflow_call:
     inputs:
       run_type:
@@ -240,7 +244,7 @@ jobs:
     permissions:
       actions: write
     if: |
-      (github.event_name == 'schedule' || inputs.run_type == 'weekly') &&
+      inputs.run_type == 'weekly' &&
         !(vars.SCHEDULED_BUILD != 'false' && needs.check_status.outputs.IS_SECOND_IN_MONTH == 'true') &&
         !(vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true') &&
         !(vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.UNBUILT == 'true')
@@ -272,8 +276,8 @@ jobs:
       FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
       MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
     if:
-      | # manual start always builds; scheduled: once a month, when new commits are found, or when the branch head has not built yet
-      (github.event_name != 'schedule' && inputs.run_type != 'weekly') ||
+      | # manual start always builds; weekly: once a month, when new commits are found, or when the branch head has not built yet
+      inputs.run_type != 'weekly' ||
         (vars.SCHEDULED_BUILD != 'false' && needs.check_status.outputs.IS_SECOND_IN_MONTH == 'true') ||
         (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' ) ||
         (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.UNBUILT == 'true')
