@@ -40,9 +40,10 @@ final class IndyBuildTrigger {
     /// The daily trigger may go out from the window start until this long after it.
     static let windowLength: TimeInterval = 4 * 60 * 60
     private static let workflowFile = "build_trio.yml"
-    private static let retryInterval: TimeInterval = 15 * 60
-    /// Tries per daily window, version check and request together; then it waits for tomorrow.
-    static let maxAttemptsPerDay = 3
+    /// Waits before each retry after a failed try (version check or request): 15, then 30, then 60 minutes.
+    /// After the last retry fails it stops until the next day's window.
+    private static let retryDelays: [TimeInterval] = [15 * 60, 30 * 60, 60 * 60]
+    static var maxAttemptsPerDay: Int { retryDelays.count + 1 }
     /// Rebuild without upstream changes once the TestFlight build is this close to expiring.
     static let expiryMargin: TimeInterval = 14 * 24 * 60 * 60
     private static let tokenKey = "indy.buildTrigger.token"
@@ -156,15 +157,17 @@ final class IndyBuildTrigger {
     private func checkSchedule(now: Date = Date()) async {
         guard isEnabled, hasToken, let windowStart = currentWindowStart(now: now) else { return }
         if let lastHandled = defaults.object(forKey: Key.lastHandled) as? Date, lastHandled >= windowStart { return }
-        if let lastAttempt, now.timeIntervalSince(lastAttempt) < Self.retryInterval { return }
 
-        // At most `maxAttemptsPerDay` tries per window; the count resets when a new window starts.
+        // At most `maxAttemptsPerDay` tries per window, with growing gaps; the count resets each window.
         if (defaults.object(forKey: Key.attemptWindow) as? Date) != windowStart {
             defaults.set(windowStart, forKey: Key.attemptWindow)
             defaults.set(0, forKey: Key.attemptCount)
         }
         let attempt = defaults.integer(forKey: Key.attemptCount) + 1
         guard attempt <= Self.maxAttemptsPerDay else { return }
+        if attempt > 1, let lastAttempt, now.timeIntervalSince(lastAttempt) < Self.retryDelays[attempt - 2] {
+            return
+        }
         defaults.set(attempt, forKey: Key.attemptCount)
         defaults.set(now, forKey: Key.lastAttempt)
 
@@ -200,8 +203,9 @@ final class IndyBuildTrigger {
     /// Notes a failed try; after the last one of the day, stops and notifies once.
     private func recordFailure(_ reason: String, attempt: Int) {
         if attempt < Self.maxAttemptsPerDay {
+            let minutes = Int(Self.retryDelays[attempt - 1] / 60)
             defaults.set(
-                "\(reason) Try \(attempt) of \(Self.maxAttemptsPerDay); retrying in 15 minutes.",
+                "\(reason) Try \(attempt) of \(Self.maxAttemptsPerDay); retrying in \(minutes) minutes.",
                 forKey: Key.lastResult
             )
         } else {

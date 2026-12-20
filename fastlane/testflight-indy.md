@@ -15,8 +15,8 @@ own "2nd Sunday" monthly build only applies to weekly runs, so the expiry check 
 
 Code: `Trio/Sources/Services/IndyBuildTrigger/IndyBuildTrigger.swift`, started from
 `IndyOverrideAutomation.start`, with one line in `SettingsRootView` for its settings screen.
-A failed try (version check or request) is retried after 15 minutes, at most 3 tries a day; after
-the third it stops until the next day and shows one notification with the reason.
+A failed try (version check or request) is retried after 15, then 30, then 60 minutes. If the
+fourth try fails too, it stops until the next day and shows one notification with the reason.
 
 ## Setup in the app
 
