@@ -2,10 +2,16 @@
 
 GitHub keeps disabling build workflows in forks that have a `schedule:` trigger, so
 `4. Build Trio` has none. The app starts it instead: Trio wakes for every CGM reading, and once a
-day inside a chosen window (default 1–5 pm) it sends a workflow_dispatch with `run_type: weekly`.
-The run syncs upstream and builds only if there are new commits, the branch head has not been
-built yet (tag `last-build-dev-Indy`), or it is the 2nd Sunday of the month. Otherwise it cancels
-itself (grey). A run started by hand from the Actions tab defaults to `manual` and always builds.
+day inside a chosen window (default 1–5 pm) it runs Trio's own dev version check
+(`AppVersionChecker`, cached 24 h):
+
+- upstream dev is newer than the installed build → workflow_dispatch with `run_type: weekly`
+  (sync upstream, then build because there are new commits or the head is unbuilt);
+- otherwise, the TestFlight build expires within 14 days → `run_type: manual` (always builds);
+- otherwise nothing is sent, and the status shows "up to date".
+
+A run started by hand from the Actions tab defaults to `manual` and always builds. The workflow's
+own "2nd Sunday" monthly build only applies to weekly runs, so the expiry check replaces it.
 
 Code: `Trio/Sources/Services/IndyBuildTrigger/IndyBuildTrigger.swift`, started from
 `IndyOverrideAutomation.start`, with one line in `SettingsRootView` for its settings screen.

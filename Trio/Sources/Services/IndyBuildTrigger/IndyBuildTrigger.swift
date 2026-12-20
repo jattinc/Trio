@@ -7,8 +7,10 @@ import UserNotifications
 // dev-Indy addition: starts the fork's "4. Build Trio" GitHub workflow once a day from the app.
 //
 // GitHub disables build workflows in forks that have a schedule, so the workflow has none. Trio runs
-// all day and wakes for every CGM reading, so on those wake-ups this sends one workflow_dispatch a day
-// with run_type "weekly": the workflow syncs upstream and builds only if there is something new.
+// all day and wakes for every CGM reading. Once a day, inside a chosen window, this uses Trio's own
+// dev version check (AppVersionChecker, cached 24 h): if upstream dev is newer than this build it
+// sends a workflow_dispatch with run_type "weekly" (sync, then build). If not, but this TestFlight
+// build expires within 14 days, it sends "manual" (always build). Otherwise it sends nothing.
 //
 // It never touches dosing: it only reads the time, sends one small HTTPS request and records the
 // result. It holds no background task, so iOS suspending the app mid-request just fails that attempt;
@@ -39,6 +41,8 @@ final class IndyBuildTrigger {
     static let windowLength: TimeInterval = 4 * 60 * 60
     private static let workflowFile = "build_trio.yml"
     private static let retryInterval: TimeInterval = 15 * 60
+    /// Rebuild without upstream changes once the TestFlight build is this close to expiring.
+    static let expiryMargin: TimeInterval = 14 * 24 * 60 * 60
     private static let tokenKey = "indy.buildTrigger.token"
 
     private enum Key {
@@ -48,6 +52,7 @@ final class IndyBuildTrigger {
         static let windowStartHour = "indy.buildTrigger.windowStartHour"
         static let lastAttempt = "indy.buildTrigger.lastAttempt"
         static let lastSuccess = "indy.buildTrigger.lastSuccess"
+        static let lastHandled = "indy.buildTrigger.lastHandled"
         static let lastResult = "indy.buildTrigger.lastResult"
         static let lastFailureNotice = "indy.buildTrigger.lastFailureNotice"
     }
@@ -147,10 +152,35 @@ final class IndyBuildTrigger {
 
     private func checkSchedule(now: Date = Date()) async {
         guard isEnabled, hasToken, let windowStart = currentWindowStart(now: now) else { return }
-        if let lastSuccess, lastSuccess >= windowStart { return }
+        if let lastHandled = defaults.object(forKey: Key.lastHandled) as? Date, lastHandled >= windowStart { return }
         if let lastAttempt, now.timeIntervalSince(lastAttempt) < Self.retryInterval { return }
+        defaults.set(now, forKey: Key.lastAttempt)
 
-        if case let .failed(reason) = await send(.weekly) {
+        let (latestDevVersion, isNewer) = await AppVersionChecker.shared.checkForNewDevVersion()
+        let runType: IndyBuildRunType
+        if isNewer {
+            runType = .weekly
+        } else if let expiry = BuildDetails.shared.calculateExpirationDate(),
+                  expiry.timeIntervalSince(now) < Self.expiryMargin
+        {
+            runType = .manual
+        } else if let latestDevVersion {
+            defaults.set(now, forKey: Key.lastHandled)
+            defaults.set("Up to date with upstream dev \(latestDevVersion); nothing to build.", forKey: Key.lastResult)
+            debug(.lifecycle, "Indy build trigger: up to date with upstream dev \(latestDevVersion)")
+            return
+        } else {
+            // The version check failed (e.g. no network); try again after the retry interval.
+            defaults.set("Could not check the upstream version; will retry.", forKey: Key.lastResult)
+            return
+        }
+
+        switch await send(runType) {
+        case .sent:
+            defaults.set(now, forKey: Key.lastHandled)
+        case .busy:
+            break
+        case let .failed(reason):
             let lastNotice = defaults.object(forKey: Key.lastFailureNotice) as? Date
             if lastNotice == nil || lastNotice! < windowStart {
                 defaults.set(now, forKey: Key.lastFailureNotice)
@@ -268,7 +298,7 @@ struct IndyBuildTriggerView: View {
         List {
             Section(
                 footer: Text(
-                    "Once a day in this window, Trio asks GitHub to check for upstream updates. GitHub builds a new version only if there is something new, the latest commit has not been built, or the monthly build is due. Times between 1 pm and 8 pm in Australia fall in the US evening, when GitHub's build computers are free."
+                    "Once a day in this window, Trio checks whether upstream dev has a newer version than this build. If it does, Trio asks GitHub to sync and build. If not, it builds anyway when this TestFlight build expires within 14 days. Times between 1 pm and 8 pm in Australia fall in the US evening, when GitHub's build computers are free."
                 )
             ) {
                 Toggle("Trigger Daily Build", isOn: $isEnabled)
