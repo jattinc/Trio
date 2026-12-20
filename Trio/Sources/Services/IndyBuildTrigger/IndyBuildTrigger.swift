@@ -41,6 +41,8 @@ final class IndyBuildTrigger {
     static let windowLength: TimeInterval = 4 * 60 * 60
     private static let workflowFile = "build_trio.yml"
     private static let retryInterval: TimeInterval = 15 * 60
+    /// Tries per daily window, version check and request together; then it waits for tomorrow.
+    static let maxAttemptsPerDay = 3
     /// Rebuild without upstream changes once the TestFlight build is this close to expiring.
     static let expiryMargin: TimeInterval = 14 * 24 * 60 * 60
     private static let tokenKey = "indy.buildTrigger.token"
@@ -54,7 +56,8 @@ final class IndyBuildTrigger {
         static let lastSuccess = "indy.buildTrigger.lastSuccess"
         static let lastHandled = "indy.buildTrigger.lastHandled"
         static let lastResult = "indy.buildTrigger.lastResult"
-        static let lastFailureNotice = "indy.buildTrigger.lastFailureNotice"
+        static let attemptWindow = "indy.buildTrigger.attemptWindow"
+        static let attemptCount = "indy.buildTrigger.attemptCount"
     }
 
     private let defaults = UserDefaults.standard
@@ -154,6 +157,15 @@ final class IndyBuildTrigger {
         guard isEnabled, hasToken, let windowStart = currentWindowStart(now: now) else { return }
         if let lastHandled = defaults.object(forKey: Key.lastHandled) as? Date, lastHandled >= windowStart { return }
         if let lastAttempt, now.timeIntervalSince(lastAttempt) < Self.retryInterval { return }
+
+        // At most `maxAttemptsPerDay` tries per window; the count resets when a new window starts.
+        if (defaults.object(forKey: Key.attemptWindow) as? Date) != windowStart {
+            defaults.set(windowStart, forKey: Key.attemptWindow)
+            defaults.set(0, forKey: Key.attemptCount)
+        }
+        let attempt = defaults.integer(forKey: Key.attemptCount) + 1
+        guard attempt <= Self.maxAttemptsPerDay else { return }
+        defaults.set(attempt, forKey: Key.attemptCount)
         defaults.set(now, forKey: Key.lastAttempt)
 
         let (latestDevVersion, isNewer) = await AppVersionChecker.shared.checkForNewDevVersion()
@@ -170,8 +182,7 @@ final class IndyBuildTrigger {
             debug(.lifecycle, "Indy build trigger: up to date with upstream dev \(latestDevVersion)")
             return
         } else {
-            // The version check failed (e.g. no network); try again after the retry interval.
-            defaults.set("Could not check the upstream version; will retry.", forKey: Key.lastResult)
+            recordFailure("Could not check the upstream version (no network?).", attempt: attempt)
             return
         }
 
@@ -179,13 +190,26 @@ final class IndyBuildTrigger {
         case .sent:
             defaults.set(now, forKey: Key.lastHandled)
         case .busy:
-            break
+            // Someone tapped a button at the same moment; this try does not count.
+            defaults.set(attempt - 1, forKey: Key.attemptCount)
         case let .failed(reason):
-            let lastNotice = defaults.object(forKey: Key.lastFailureNotice) as? Date
-            if lastNotice == nil || lastNotice! < windowStart {
-                defaults.set(now, forKey: Key.lastFailureNotice)
-                notifyFailure(reason)
-            }
+            recordFailure(reason, attempt: attempt)
+        }
+    }
+
+    /// Notes a failed try; after the last one of the day, stops and notifies once.
+    private func recordFailure(_ reason: String, attempt: Int) {
+        if attempt < Self.maxAttemptsPerDay {
+            defaults.set(
+                "\(reason) Try \(attempt) of \(Self.maxAttemptsPerDay); retrying in 15 minutes.",
+                forKey: Key.lastResult
+            )
+        } else {
+            defaults.set(
+                "\(reason) Gave up after \(Self.maxAttemptsPerDay) tries; will try again tomorrow.",
+                forKey: Key.lastResult
+            )
+            notifyFailure("\(reason) Gave up after \(Self.maxAttemptsPerDay) tries; Trio will try again tomorrow.")
         }
     }
 
