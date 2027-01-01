@@ -17,7 +17,8 @@ protocol CalibrationService {
     var intercept: Double { get }
     var calibrations: [Calibration] { get }
 
-    func addCalibration(_ calibration: Calibration)
+    /// Returns `false` if the calibration was dropped.
+    @discardableResult func addCalibration(_ calibration: Calibration) -> Bool
     func removeCalibration(_ calibration: Calibration)
     func removeAllCalibrations()
     func removeLast()
@@ -68,7 +69,14 @@ final class BaseCalibrationService: CalibrationService, Injectable {
         let ys = calibrations.map(\.y)
         let sum1 = average(multiply(xs, ys)) - average(xs) * average(ys)
         let sum2 = average(multiply(xs, xs)) - pow(average(xs), 2)
+        // Repeated sensor values determine only an offset; use unit slope.
+        guard sum2 > 0, sum2.isFinite, sum1.isFinite else {
+            return 1
+        }
         let slope = sum1 / sum2
+        guard slope.isFinite else {
+            return 1
+        }
 
         return min(max(slope, Config.minSlope), Config.maxSlope)
     }
@@ -81,6 +89,9 @@ final class BaseCalibrationService: CalibrationService, Injectable {
         let ys = calibrations.map(\.y)
 
         let intercept = average(ys) - slope * average(xs)
+        guard intercept.isFinite else {
+            return 0
+        }
 
         return min(max(intercept, Config.minIntercept), Config.maxIntercept)
     }
@@ -89,8 +100,13 @@ final class BaseCalibrationService: CalibrationService, Injectable {
         linearRegression(value)
     }
 
-    func addCalibration(_ calibration: Calibration) {
+    @discardableResult func addCalibration(_ calibration: Calibration) -> Bool {
+        guard calibration.x.isFinite, calibration.y.isFinite else {
+            warning(.cgm, "Calibration not added, value is not finite")
+            return false
+        }
         calibrations.append(calibration)
+        return true
     }
 
     func removeCalibration(_ calibration: Calibration) {
